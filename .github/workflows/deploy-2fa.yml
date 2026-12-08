@@ -22,14 +22,12 @@ jobs:
       matrix:
         include:
           - site: '208'
-            key: CF_KEY_208
-            email: CF_EMAIL_208
+            token: CF_API_TOKEN_208
             account: CF_ACCOUNT_ID_208
             kv: KV_ID_208
             do: DO_ID_208
           - site: '209'
-            key: CF_KEY_209
-            email: CF_EMAIL_209
+            token: CF_API_TOKEN_209
             account: CF_ACCOUNT_ID_209
             kv: KV_ID_209
             do: DO_ID_209
@@ -57,8 +55,7 @@ jobs:
           echo "site=$SITE: KV/DO bindings injected (values hidden)"
       - name: Deploy Worker
         env:
-          CLOUDFLARE_API_KEY: ${{ secrets[matrix.key] }}
-          CLOUDFLARE_EMAIL: ${{ secrets[matrix.email] }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets[matrix.token] }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets[matrix.account] }}
         run: npx wrangler deploy --config wrangler.toml
       - name: Verify

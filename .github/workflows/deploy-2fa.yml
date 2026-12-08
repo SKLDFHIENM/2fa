@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: '部署目标'
+        description: 'Deploy target'
         required: true
         default: 'both'
         type: choice
@@ -39,7 +39,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - name: Prepare wrangler config (bind EXISTING KV/DO)
+      - name: Bind EXISTING KV/DO (keep data)
         env:
           SITE: ${{ matrix.site }}
           KV_ID: ${{ secrets[matrix.kv] }}
@@ -47,21 +47,20 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PYEOF'
-          import re
-          p='wrangler.toml'
-          s=open(p).read()
-          s=re.sub(r'(\[\[kv_namespaces\]\]\nbinding = "SECRETS_KV"\n)', r'\1id = "KV_ID_PLACEHOLDER"\n', s, count=1)
-          s=re.sub(r'(name = "SECRETS_STORE"\nclass_name = "SecretsStore"\n)', r'\1id = "DO_ID_PLACEHOLDER"\n', s, count=1)
-          s=s.replace('KV_ID_PLACEHOLDER','__KV__').replace('DO_ID_PLACEHOLDER','__DO__')
-          open(p,'w').write(s)
+          s=open("wrangler.toml").read()
+          s=s.replace('binding = "SECRETS_KV"', 'binding = "SECRETS_KV"\nid = "__KV__"', 1)
+          s=s.replace('class_name = "SecretsStore"', 'class_name = "SecretsStore"\nid = "__DO__"', 1)
+          open("wrangler.toml","w").write(s)
           PYEOF
           sed -i "s/__KV__/$KV_ID/g; s/__DO__/$DO_ID/g" wrangler.toml
-          echo "绑定已注入: site=$SITE (ID 不回显)"
-          grep -E '^(name|binding|id) =' wrangler.toml | head -8
+          grep -c '^id = ' wrangler.toml
+          echo "site=$SITE: KV/DO bindings injected (values hidden)"
       - name: Deploy Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets[matrix.key] }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets[matrix.account] }}
         run: npx wrangler deploy --config wrangler.toml
       - name: Verify
-        run: echo "已部署 site=${{ matrix.site }}"
+        env:
+          SITE: ${{ matrix.site }}
+        run: echo "deployed site=$SITE"

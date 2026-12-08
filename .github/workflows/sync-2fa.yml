@@ -1,0 +1,63 @@
+name: Sync 2FA upstream and deploy
+
+on:
+  schedule:
+    - cron: "25 20 * * *"   # 北京时间 04:25，错开 CloudSSH 04:20
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-2fa-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Fetch and merge upstream
+        id: sync
+        run: |
+          set -euo pipefail
+          git remote remove upstream 2>/dev/null || true
+          git remote add upstream https://github.com/wuzf/2fa.git
+          git fetch --no-tags upstream main
+          before="$(git rev-parse HEAD)"
+          backup="$(mktemp -d)"
+          trap 'rm -rf "$backup"' EXIT
+          cp .github/workflows/deploy-2fa.yml "$backup/deploy-2fa.yml"
+          cp .github/workflows/sync-2fa.yml "$backup/sync-2fa.yml" 2>/dev/null || true
+          cp wrangler.toml "$backup/wrangler.toml"
+          if ! git merge --no-edit --allow-unrelated-histories -m "chore: sync 2fa upstream $(date -u +%Y-%m-%dT%H%M%SZ)" upstream/main; then
+            echo "::error title=同步冲突::请人工解决"; git merge --abort || true; exit 1
+          fi
+          cp "$backup/deploy-2fa.yml" .github/workflows/deploy-2fa.yml
+          [ -f "$backup/sync-2fa.yml" ] && cp "$backup/sync-2fa.yml" .github/workflows/sync-2fa.yml
+          cp "$backup/wrangler.toml" wrangler.toml
+          git add -A
+          git diff --cached --quiet || git commit -m "chore: restore local-only config"
+          after="$(git rev-parse HEAD)"
+          if [ "$before" = "$after" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git push origin HEAD:main
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Trigger deploy after sync
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy-2fa.yml --repo "$GITHUB_REPOSITORY" --ref main --field target=both

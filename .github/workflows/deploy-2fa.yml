@@ -57,7 +57,8 @@ jobs:
           echo "site=$SITE: KV/DO bindings injected (values hidden)"
       - name: Deploy Worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets[matrix.key] }}
+          CLOUDFLARE_API_KEY: ${{ secrets[matrix.key] }}
+          CLOUDFLARE_EMAIL: ${{ secrets[matrix.email] }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets[matrix.account] }}
         run: npx wrangler deploy --config wrangler.toml
       - name: Verify

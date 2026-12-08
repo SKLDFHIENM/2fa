@@ -2,7 +2,7 @@ name: Sync 2FA upstream and deploy
 
 on:
   schedule:
-    - cron: "25 20 * * *"   # 北京时间 04:25，错开 CloudSSH 04:20
+    - cron: "25 20 * * *"
   workflow_dispatch:
 
 permissions:
@@ -16,45 +16,55 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     outputs:
       changed: ${{ steps.sync.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          persist-credentials: true
       - name: Configure git
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      - name: Fetch and merge upstream
+      - name: Sync upstream source via tarball
         id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git remote remove upstream 2>/dev/null || true
-          git remote add upstream https://github.com/wuzf/2fa.git
-          git fetch --no-tags upstream main
+          # 下载上游 main 的源码 tarball（无 git 历史，不产生 merge 冲突）
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/wuzf/2fa/tarball/main -o /tmp/upstream.tar.gz
+          rm -rf /tmp/upstream-src && mkdir -p /tmp/upstream-src
+          tar -xzf /tmp/upstream.tar.gz -C /tmp/upstream-src --strip-components=1
+          SRC=/tmp/upstream-src
+
+          # 只同步代码与文档目录；本地专有配置保留
+          for d in src scripts tools docs extension/src extension/assets tests; do
+            if [ -d "$SRC/$d" ]; then
+              rm -rf "$d"
+              cp -r "$SRC/$d" "$d"
+            fi
+          done
+          for f in package.json package-lock.json README.md LICENSE \
+                   vitest.config.js vitest.extension.config.js eslint.config.js \
+                   .prettierrc .editorconfig .gitattributes .gitignore; do
+            [ -f "$SRC/$f" ] && cp "$SRC/$f" "$f"
+          done
+          # wrangler.toml / .github/workflows/ 为本地专有，保留不动
+
           before="$(git rev-parse HEAD)"
-          backup="$(mktemp -d)"
-          trap 'rm -rf "$backup"' EXIT
-          cp .github/workflows/deploy-2fa.yml "$backup/deploy-2fa.yml"
-          cp .github/workflows/sync-2fa.yml "$backup/sync-2fa.yml" 2>/dev/null || true
-          cp wrangler.toml "$backup/wrangler.toml"
-          if ! git merge --no-edit --allow-unrelated-histories -m "chore: sync 2fa upstream $(date -u +%Y-%m-%dT%H%M%SZ)" upstream/main; then
-            echo "::error title=同步冲突::请人工解决"; git merge --abort || true; exit 1
-          fi
-          cp "$backup/deploy-2fa.yml" .github/workflows/deploy-2fa.yml
-          [ -f "$backup/sync-2fa.yml" ] && cp "$backup/sync-2fa.yml" .github/workflows/sync-2fa.yml
-          cp "$backup/wrangler.toml" wrangler.toml
           git add -A
-          git diff --cached --quiet || git commit -m "chore: restore local-only config"
-          after="$(git rev-parse HEAD)"
-          if [ "$before" = "$after" ]; then
+          if git diff --cached --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=2FA同步::已是最新"
           else
+            git commit -m "chore: sync 2fa upstream $(date -u +%Y-%m-%dT%H%M%SZ)"
             git push origin HEAD:main
             echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=2FA同步::已更新上游代码并推送"
           fi
       - name: Trigger deploy after sync
         if: steps.sync.outputs.changed == 'true'
